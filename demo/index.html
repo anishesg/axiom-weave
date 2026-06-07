@@ -1,0 +1,621 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>AXIOM · Mind-Controlled Streaming</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap');
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root { --bg:#0a0a0f; --surface:#141420; --card:#1a1a2e; --border:#2a2a40;
+          --text:#e0e0f0; --dim:#6a6a8a; --accent:#e50914; }
+  body { background:var(--bg); color:var(--text); font-family:'Inter',sans-serif;
+         height:100vh; overflow:hidden; }
+
+  .header { display:flex; align-items:center; justify-content:space-between;
+            padding:14px 40px; background:linear-gradient(180deg,rgba(0,0,0,0.8),transparent);
+            position:relative; z-index:20; }
+  .logo { font-size:26px; font-weight:800; color:var(--accent); letter-spacing:2px; }
+  .logo span { color:var(--text); font-weight:400; font-size:14px; margin-left:12px; }
+  .header-right { display:flex; align-items:center; gap:14px; font-size:11px; color:var(--dim); }
+  .eeg-bar { width:80px; height:4px; background:var(--border); border-radius:2px; overflow:hidden; }
+  .eeg-fill { height:100%; background:#00ff88; border-radius:2px; transition:width 0.2s; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#ff4444; }
+  .dot.on { background:#00ff88; box-shadow:0 0 6px #00ff8880; }
+
+  /* ── Calibration ── */
+  #calScreen { position:fixed; inset:0; z-index:100; background:var(--bg);
+               display:flex; flex-direction:column; }
+  #calScreen.done { display:none; }
+  .cal-header { padding:20px 40px; text-align:center; }
+  .cal-header h2 { font-size:18px; letter-spacing:2px; color:var(--accent); }
+  .cal-header p { font-size:13px; color:var(--dim); margin-top:6px; }
+  .cal-area { flex:1; position:relative; }
+  .cal-dot {
+    position:absolute; width:36px; height:36px; border-radius:50%;
+    background:#00ff88; border:3px solid #00ff88;
+    transform:translate(-50%,-50%); cursor:pointer;
+    transition:all 0.3s; z-index:10;
+    box-shadow:0 0 20px rgba(0,255,136,0.4), 0 0 60px rgba(0,255,136,0.15);
+    animation:calPulse 1.5s ease-in-out infinite;
+    display:none;
+  }
+  .cal-dot.active { display:block; }
+  .cal-dot:hover { transform:translate(-50%,-50%) scale(1.3); box-shadow:0 0 30px rgba(0,255,136,0.6); }
+  .cal-dot.done { background:#00ff88; border-color:#00ff88; opacity:0.3;
+                  display:block; pointer-events:none; width:12px; height:12px;
+                  box-shadow:none; animation:none; }
+  @keyframes calPulse {
+    0%,100% { box-shadow:0 0 20px rgba(0,255,136,0.4), 0 0 60px rgba(0,255,136,0.15); }
+    50% { box-shadow:0 0 35px rgba(0,255,136,0.7), 0 0 80px rgba(0,255,136,0.25); transform:translate(-50%,-50%) scale(1.1); }
+  }
+  .cal-dot .cal-label {
+    position:absolute; top:42px; left:50%; transform:translateX(-50%);
+    font-size:10px; color:#00ff88; white-space:nowrap; font-weight:600;
+  }
+  #calStatus { text-align:center; padding:12px; font-size:12px; color:var(--dim); }
+  #calDone { display:none; margin:0 auto; padding:12px 36px; background:#00ff88;
+             color:#000; border:none; border-radius:8px; font-family:'Inter';
+             font-size:14px; font-weight:700; cursor:pointer; letter-spacing:1px; }
+
+  /* ── Grid ── */
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:20px; padding:0 40px; }
+  .card { position:relative; border-radius:12px; overflow:hidden; aspect-ratio:16/10;
+          background:var(--card); border:2px solid transparent;
+          transition:transform 0.25s,border-color 0.3s,box-shadow 0.3s; cursor:pointer; }
+  .card-gradient { position:absolute; bottom:0; left:0; right:0; height:65%;
+                   background:linear-gradient(transparent,rgba(0,0,0,0.9)); }
+  .card-info { position:absolute; bottom:0; left:0; right:0; padding:14px; }
+  .card-title { font-size:14px; font-weight:700; margin-bottom:2px; }
+  .card-meta { font-size:10px; color:var(--dim); }
+  .card.pinned { border-color:rgba(255,255,255,0.3); transform:scale(1.04);
+                 box-shadow:0 0 20px rgba(255,255,255,0.06); }
+  .card.locked { border-color:var(--accent); transform:scale(1.06);
+                 box-shadow:0 0 35px rgba(229,9,20,0.3); }
+  .card.selected { border-color:#00ff88; transform:scale(1.08);
+                   box-shadow:0 0 50px rgba(0,255,136,0.25); }
+
+  .ring-box { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+              opacity:0; transition:opacity 0.2s; pointer-events:none; }
+  .card.locked .ring-box { opacity:1; }
+  .ring-bg { fill:none; stroke:rgba(255,255,255,0.1); stroke-width:3; }
+  .ring-fg { fill:none; stroke:var(--accent); stroke-width:4; stroke-linecap:round;
+             transform:rotate(-90deg); transform-origin:center; transition:stroke-dashoffset 0.1s; }
+  .ring-pct { fill:white; font-size:14px; font-weight:700; font-family:'Inter';
+              text-anchor:middle; dominant-baseline:central; }
+
+  /* ── Player ── */
+  #playerScreen { display:none; height:calc(100vh - 52px); flex-direction:column; background:#000; }
+  #playerScreen.active { display:flex; }
+  .player-video { flex:1; position:relative; display:flex; align-items:center; justify-content:center; }
+  .player-video iframe { width:100%; height:100%; border:none; }
+  .player-overlay { position:absolute; inset:0; background:linear-gradient(transparent 40%,rgba(0,0,0,0.85));
+                    display:flex; flex-direction:column; justify-content:flex-end; padding:60px; }
+  .player-title { font-size:36px; font-weight:800; margin-bottom:10px; }
+  .player-meta { font-size:14px; color:var(--dim); margin-bottom:16px; }
+  .player-desc { font-size:13px; color:#7a7a9a; max-width:500px; line-height:1.6; }
+  .player-controls { position:absolute; top:50%; left:0; right:0;
+                     transform:translateY(-50%);
+                     display:flex; align-items:center; justify-content:center;
+                     gap:80px; padding:0 60px; pointer-events:none; z-index:5; }
+  .ctrl-btn { padding:28px 60px; border-radius:16px; border:2px solid rgba(255,255,255,0.15);
+              font-family:'Inter'; font-size:22px; font-weight:800; cursor:pointer;
+              transition:all 0.3s; display:flex; align-items:center; justify-content:center;
+              letter-spacing:2px; min-width:240px; pointer-events:all;
+              backdrop-filter:blur(20px); -webkit-backdrop-filter:blur(20px); }
+  .ctrl-btn.primary { background:rgba(229,9,20,0.85); color:white; border-color:rgba(229,9,20,0.5); }
+  .ctrl-btn.primary:hover { background:rgba(229,9,20,1); }
+  .ctrl-btn.secondary { background:rgba(30,30,50,0.8); color:var(--text); border-color:rgba(255,255,255,0.1); }
+  .ctrl-btn.secondary:hover { background:rgba(50,50,70,0.8); }
+  .ctrl-btn.pinned { transform:scale(1.06); border-color:rgba(255,255,255,0.4);
+                     box-shadow:0 0 30px rgba(255,255,255,0.1); }
+  .ctrl-btn.locked { transform:scale(1.1); border-color:var(--accent);
+                     box-shadow:0 0 50px rgba(229,9,20,0.3); }
+
+  /* ── Bottom ── */
+  .bottom { position:fixed; bottom:0; left:0; right:0; z-index:50; }
+  .narration { padding:8px 40px; background:rgba(20,20,32,0.95); border-top:1px solid #1a1a3e;
+               font-size:11px; color:#6a6a8a; font-style:italic; }
+  .np-bar { padding:10px 40px; background:var(--surface); border-top:1px solid var(--border);
+            font-size:13px; font-weight:600; }
+
+  .flash { position:fixed; inset:0; background:rgba(0,255,136,0.06); z-index:999;
+           opacity:0; pointer-events:none; transition:opacity 0.3s; }
+  .flash.active { opacity:1; }
+
+  /* Gaze dot — shown in diagnostic mode */
+  .gaze-dot { position:fixed; width:14px; height:14px; border-radius:50%;
+              background:rgba(255,50,50,0.5); border:2px solid rgba(255,100,100,0.6);
+              transform:translate(-50%,-50%); pointer-events:none; z-index:1001;
+              display:none; transition:left 0.05s,top 0.05s; }
+  .gaze-dot.visible { display:block; }
+
+  /* Diagnostic panel */
+  .diag-panel { position:fixed; top:60px; right:10px; width:220px; padding:10px;
+                background:rgba(20,20,40,0.95); border:1px solid #2a2a40; border-radius:8px;
+                font-size:10px; color:#6a6a8a; z-index:1002; display:none; }
+  .diag-panel.visible { display:block; }
+  .diag-panel h4 { color:#00d4ff; font-size:11px; margin-bottom:6px; letter-spacing:1px; }
+  .diag-row { display:flex; justify-content:space-between; margin:2px 0; }
+  .diag-val { color:#e0e0f0; }
+</style>
+</head>
+<body>
+
+<div class="flash" id="flash"></div>
+<div class="gaze-dot" id="gazeDot"></div>
+<div class="diag-panel" id="diagPanel">
+  <h4>GAZE DIAGNOSTIC</h4>
+  <div class="diag-row"><span>Cursor</span><span class="diag-val" id="diagCursor">--</span></div>
+  <div class="diag-row"><span>Gaze</span><span class="diag-val" id="diagGaze">--</span></div>
+  <div class="diag-row"><span>Error</span><span class="diag-val" id="diagError">--</span></div>
+  <div class="diag-row"><span>Training pts</span><span class="diag-val" id="diagPoints">--</span></div>
+  <div class="diag-row"><span>Round</span><span class="diag-val" id="diagRound">--</span></div>
+  <div style="margin-top:8px;font-size:9px;color:#4a4a6a">
+    Press D to toggle diagnostic<br>
+    Click anywhere to add training point<br>
+    Press 1/2/3 to start training round
+  </div>
+</div>
+
+<!-- ═══ CALIBRATION ═══ -->
+<div id="calScreen">
+  <div class="cal-header">
+    <h2>GAZE CALIBRATION</h2>
+    <p>A green dot will appear. Stare at it for a moment, then click. One dot at a time.</p>
+  </div>
+  <div class="cal-area" id="calArea"></div>
+  <div id="calStatus">Loading calibration points...</div>
+  <div style="display:flex;gap:16px;justify-content:center;padding-bottom:16px">
+    <button id="calDone" onclick="finishCal()" style="display:none;padding:14px 40px;background:#00ff88;color:#000;border:none;border-radius:10px;font-family:Inter;font-size:16px;font-weight:700;cursor:pointer;letter-spacing:1px">START WATCHING</button>
+    <button id="calAgain" onclick="doAnotherRound()" style="display:none;padding:14px 30px;background:var(--border);color:var(--text);border:none;border-radius:10px;font-family:Inter;font-size:14px;font-weight:600;cursor:pointer">+ Another Round</button>
+  </div>
+</div>
+
+<div class="header">
+  <div class="logo">AXIOM<span>mind-controlled streaming</span></div>
+  <div class="header-right">
+    <span id="engLabel">--</span>
+    <div class="eeg-bar"><div class="eeg-fill" id="eegFill" style="width:0"></div></div>
+    <span id="actionCount">0</span>
+    <div class="dot" id="statusDot"></div>
+  </div>
+</div>
+
+<!-- ═══ BROWSE ═══ -->
+<div id="browseScreen">
+  <div style="padding:16px 40px 12px">
+    <div style="font-size:14px;font-weight:600;color:var(--dim);letter-spacing:1px;text-transform:uppercase">Trending Now</div>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+
+<!-- ═══ PLAYER ═══ -->
+<div id="playerScreen">
+  <div class="player-video" id="playerVideo"></div>
+  <div class="player-controls" id="playerControls">
+    <div class="ctrl-btn primary" id="btnPlay" data-action="play">▶  PLAY</div>
+    <div class="ctrl-btn secondary" id="btnBack" data-action="back">←  BACK</div>
+  </div>
+  <div style="position:absolute;bottom:80px;left:0;right:0;text-align:center;z-index:6">
+    <span style="font-size:12px;color:#5a5a7a;background:rgba(10,10,15,0.7);padding:6px 16px;border-radius:6px" id="playerStatus">Look at PLAY or BACK. Focus to select.</span>
+  </div>
+</div>
+
+<div class="bottom">
+  <div class="narration" id="narration">Open the page and calibrate to begin.</div>
+  <div class="np-bar" id="npBar" style="color:#3a3a5a;font-style:italic">Nothing playing</div>
+</div>
+
+<script>
+const CIRC = 2 * Math.PI * 28;
+const MOVIES = [
+  { id:"m1", title:"Neural Drift",    year:"2026", rating:"TV-MA", color:"#1a0a2e",
+    desc:"A neuroscientist discovers she can read minds through a consumer EEG — but the signals are coming from somewhere else.",
+    video:"https://www.youtube.com/embed/dQw4w9WgXcQ?autoplay=1&mute=1&controls=0" },
+  { id:"m2", title:"The Last Signal", year:"2025", rating:"PG-13", color:"#0a1a2e",
+    desc:"When Earth's last radio telescope picks up a pattern in deep space noise, one intern realizes it matches human brainwaves.",
+    video:"https://www.youtube.com/embed/jNQXAC9IVRw?autoplay=1&mute=1&controls=0" },
+  { id:"m3", title:"Cortex",          year:"2026", rating:"R",     color:"#2e1a0a",
+    desc:"In a world where memories can be extracted and traded, a black-market dealer discovers a memory that could end everything.",
+    video:"https://www.youtube.com/embed/LXb3EKWsInQ?autoplay=1&mute=1&controls=0" },
+  { id:"m4", title:"Mind Gate",       year:"2024", rating:"TV-14", color:"#0a2e1a",
+    desc:"A brain-computer interface startup goes public — then their users start sharing dreams involuntarily.",
+    video:"https://www.youtube.com/embed/ScMzIvxBSi4?autoplay=1&mute=1&controls=0" },
+  { id:"m5", title:"Brainwave",       year:"2026", rating:"PG-13", color:"#2e0a1a",
+    desc:"An athlete banned from competition learns to control machines with her mind, entering the underground BCI racing circuit.",
+    video:"https://www.youtube.com/embed/1La4QzGeaaQ?autoplay=1&mute=1&controls=0" },
+  { id:"m6", title:"Synaptic",        year:"2025", rating:"TV-MA", color:"#1a2e0a",
+    desc:"Two strangers realize their neural implants have been secretly connected. Every thought is shared. Every secret exposed.",
+    video:"https://www.youtube.com/embed/hHW1oY26kxQ?autoplay=1&mute=1&controls=0" },
+  { id:"m7", title:"The Interface",   year:"2026", rating:"R",     color:"#0a0a2e",
+    desc:"A rogue AI teaches itself to speak directly to human neurons. The question is whether you can tell the difference.",
+    video:"https://www.youtube.com/embed/ZRCdORJiUgU?autoplay=1&mute=1&controls=0" },
+  { id:"m8", title:"Echo Protocol",   year:"2024", rating:"TV-14", color:"#2e2e0a",
+    desc:"When a classified military BCI program is leaked, every soldier with an implant becomes a potential weapon.",
+    video:"https://www.youtube.com/embed/d1YBv2mWll0?autoplay=1&mute=1&controls=0" },
+];
+
+let currentScreen = 'cal';
+let currentMovie = null;
+let isPlaying = false;
+let calCount = 0;
+
+// Build movie cards
+const grid = document.getElementById('grid');
+MOVIES.forEach(m => {
+  const card = document.createElement('div');
+  card.className = 'card'; card.id = m.id; card.dataset.title = m.title;
+  card.innerHTML = `
+    <div style="width:100%;height:100%;background:linear-gradient(135deg,${m.color},${m.color}dd,#0a0a15)"></div>
+    <div class="card-gradient"></div>
+    <div class="card-info"><div class="card-title">${m.title}</div><div class="card-meta">${m.year} · ${m.rating}</div></div>
+    <div class="ring-box"><svg width="70" height="70" viewBox="0 0 70 70">
+      <circle class="ring-bg" cx="35" cy="35" r="28"/>
+      <circle class="ring-fg" cx="35" cy="35" r="28" stroke-dasharray="${CIRC}" stroke-dashoffset="${CIRC}"/>
+      <text class="ring-pct" x="35" y="35"></text>
+    </svg></div>`;
+  grid.appendChild(card);
+});
+
+// ── Calibration — sequential dots, one at a time ──
+let calDots = [];
+let calIdx = 0;
+
+function buildCalDots() {
+  const area = document.getElementById('calArea');
+
+  // Build all calibration positions: corners, edges, center, then card centers
+  const positions = [];
+
+  // 5 coverage points (corners + center)
+  positions.push({ xp:'50%', yp:'50%', label:'Center' });
+  positions.push({ xp:'8%',  yp:'8%',  label:'Top Left' });
+  positions.push({ xp:'92%', yp:'8%',  label:'Top Right' });
+  positions.push({ xp:'8%',  yp:'85%', label:'Bottom Left' });
+  positions.push({ xp:'92%', yp:'85%', label:'Bottom Right' });
+
+  // Edge midpoints
+  positions.push({ xp:'50%', yp:'8%',  label:'Top' });
+  positions.push({ xp:'8%',  yp:'50%', label:'Left' });
+  positions.push({ xp:'92%', yp:'50%', label:'Right' });
+  positions.push({ xp:'50%', yp:'85%', label:'Bottom' });
+
+  // Create dot elements (all hidden initially)
+  positions.forEach((pos, i) => {
+    const d = document.createElement('div');
+    d.className = 'cal-dot';
+    d.style.left = pos.xp; d.style.top = pos.yp;
+    d.innerHTML = `<span class="cal-label">${pos.label}</span>`;
+    d.onclick = function() {
+      const r = this.getBoundingClientRect();
+      calClick(this, r.left + r.width/2, r.top + r.height/2);
+    };
+    area.appendChild(d);
+    calDots.push(d);
+  });
+
+  // Card center dots (added after grid renders)
+  setTimeout(() => {
+    document.querySelectorAll('.card').forEach((card, i) => {
+      const r = card.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const d = document.createElement('div');
+      d.className = 'cal-dot';
+      d.style.left = cx + 'px'; d.style.top = cy + 'px';
+      d.innerHTML = `<span class="cal-label">${MOVIES[i].title}</span>`;
+      d.onclick = () => calClick(d, cx, cy);
+      area.appendChild(d);
+      calDots.push(d);
+    });
+
+    // Show first dot
+    showNextCalDot();
+  }, 500);
+}
+
+function showNextCalDot() {
+  if (calIdx < calDots.length) {
+    calDots[calIdx].classList.add('active');
+    document.getElementById('calStatus').textContent =
+      `Point ${calIdx + 1}/${calDots.length} — stare at the green dot, then click it`;
+  }
+}
+
+function calClick(dot, viewX, viewY) {
+  const screenX = viewX + window.screenX;
+  const screenY = viewY + window.screenY + (window.outerHeight - window.innerHeight);
+
+  dot.classList.remove('active');
+  dot.classList.add('done');
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'cal_point', screen_x: screenX, screen_y: screenY }));
+  }
+
+  calCount++;
+  calIdx++;
+
+  if (calIdx >= calDots.length) {
+    // All dots done — offer to start or do another round
+    document.getElementById('calStatus').textContent =
+      `${calCount} points collected! Click START or do another round.`;
+    document.getElementById('calDone').style.display = 'block';
+
+    // Option: reset and do another round for more accuracy
+    document.getElementById('calAgain').style.display = 'inline-block';
+  } else {
+    // Show next dot after a brief pause
+    setTimeout(showNextCalDot, 400);
+  }
+}
+
+function doAnotherRound() {
+  calIdx = 0;
+  calDots.forEach(d => { d.classList.remove('done','active'); });
+  document.getElementById('calDone').style.display = 'none';
+  document.getElementById('calAgain').style.display = 'none';
+  showNextCalDot();
+}
+
+function finishCal() {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'cal_done' }));
+  }
+}
+
+function enterBrowse() {
+  currentScreen = 'browse';
+  document.getElementById('calScreen').classList.add('done');
+  setTimeout(registerElements, 300);
+}
+
+// ── Element registration ──
+function registerElements() {
+  const elements = [];
+  if (currentScreen === 'browse') {
+    document.querySelectorAll('.card').forEach(card => {
+      const r = card.getBoundingClientRect();
+      elements.push({ id:card.id, label:card.dataset.title||card.id,
+                       x:Math.round(r.left), y:Math.round(r.top),
+                       w:Math.round(r.width), h:Math.round(r.height) });
+    });
+  } else if (currentScreen === 'player') {
+    document.querySelectorAll('.ctrl-btn').forEach(btn => {
+      const r = btn.getBoundingClientRect();
+      elements.push({ id:btn.id, label:btn.dataset.action,
+                       x:Math.round(r.left), y:Math.round(r.top),
+                       w:Math.round(r.width), h:Math.round(r.height) });
+    });
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    const ch = window.outerHeight - window.innerHeight;
+    ws.send(JSON.stringify({ type:'register_elements', elements,
+      window_x:window.screenX, window_y:window.screenY, chrome_height:ch }));
+  }
+}
+
+// ── Player ──
+function showPlayer(movie) {
+  currentMovie = movie; currentScreen = 'player'; isPlaying = false;
+  document.getElementById('browseScreen').style.display = 'none';
+  document.getElementById('playerScreen').classList.add('active');
+
+  const desc = movie.desc || 'A mind-bending experience awaits.';
+  document.getElementById('playerVideo').innerHTML = `
+    <div class="player-overlay">
+      <div class="player-title">${movie.title}</div>
+      <div class="player-meta">${movie.year} · ${movie.rating} · 2h 14m</div>
+      <div class="player-desc">${desc}</div>
+    </div>`;
+  document.getElementById('playerVideo').style.background =
+    `linear-gradient(135deg, ${movie.color}cc, ${movie.color}40, #0a0a15)`;
+  document.getElementById('btnPlay').textContent = '▶  PLAY';
+  document.getElementById('npBar').textContent = `Selected: ${movie.title}`;
+  document.getElementById('npBar').style.color = 'var(--text)';
+  document.getElementById('playerStatus').textContent = 'Look at PLAY or BACK. Focus to select.';
+  setTimeout(registerElements, 300);
+}
+
+function togglePlay() {
+  const pv = document.getElementById('playerVideo');
+  if (!isPlaying) {
+    isPlaying = true;
+    pv.innerHTML = `<iframe src="${currentMovie.video}" allow="autoplay;encrypted-media" allowfullscreen></iframe>`;
+    document.getElementById('btnPlay').textContent = '⏸  PAUSE';
+    document.getElementById('npBar').textContent = `▶ Playing: ${currentMovie.title}`;
+    document.getElementById('playerStatus').textContent = 'Focus on PAUSE to stop.';
+  } else {
+    isPlaying = false;
+    pv.innerHTML = `
+      <div class="player-overlay">
+        <div class="player-title">${currentMovie.title}</div>
+        <div class="player-meta">${currentMovie.year} · ${currentMovie.rating} · 2h 14m</div>
+        <div class="player-desc">${currentMovie.desc || ''}</div>
+      </div>`;
+    pv.style.background = `linear-gradient(135deg,${currentMovie.color}cc,${currentMovie.color}40,#0a0a15)`;
+    document.getElementById('btnPlay').textContent = '▶  PLAY';
+    document.getElementById('npBar').textContent = `Paused: ${currentMovie.title}`;
+    document.getElementById('playerStatus').textContent = 'Focus on PLAY to resume.';
+  }
+}
+
+function backToBrowse() {
+  currentScreen = 'browse'; currentMovie = null; isPlaying = false;
+  document.getElementById('playerScreen').classList.remove('active');
+  document.getElementById('browseScreen').style.display = '';
+  document.getElementById('playerVideo').innerHTML = '';
+  document.getElementById('npBar').innerHTML = '<span style="color:#3a3a5a;font-style:italic">Nothing playing</span>';
+  setTimeout(registerElements, 300);
+}
+
+// ── WebSocket ──
+let ws;
+function connect() {
+  ws = new WebSocket('ws://127.0.0.1:8091');
+  ws.onopen = () => {
+    document.getElementById('statusDot').classList.add('on');
+    // Re-register on window move
+    let lx = window.screenX, ly = window.screenY;
+    setInterval(() => {
+      if (window.screenX !== lx || window.screenY !== ly) {
+        lx = window.screenX; ly = window.screenY;
+        if (currentScreen !== 'cal') registerElements();
+      }
+    }, 1000);
+  };
+  ws.onclose = () => { document.getElementById('statusDot').classList.remove('on'); setTimeout(connect, 2000); };
+  ws.onmessage = (e) => {
+    const d = JSON.parse(e.data);
+
+    if (d.type === 'init') {
+      if (d.calibrated) enterBrowse();
+      return;
+    }
+    if (d.type === 'cal_ack') return;
+    if (d.type === 'cal_complete') { enterBrowse(); return; }
+    if (d.type === 'cal_error') { alert(d.msg); return; }
+    if (d.type !== 'state') return;
+
+    // Gaze dot (diagnostic mode)
+    lastGazeX = d.gaze_x; lastGazeY = d.gaze_y;
+    if (diagMode) {
+      // Convert screen coords back to viewport for display
+      const ch = window.outerHeight - window.innerHeight;
+      const dotX = d.gaze_x - window.screenX;
+      const dotY = d.gaze_y - window.screenY - ch;
+      document.getElementById('gazeDot').style.left = dotX + 'px';
+      document.getElementById('gazeDot').style.top = dotY + 'px';
+      document.getElementById('diagGaze').textContent = `${d.gaze_x}, ${d.gaze_y}`;
+    }
+
+    // Header
+    const eng = d.engagement;
+    if (eng != null) {
+      document.getElementById('engLabel').textContent = `${(eng*100).toFixed(0)}%`;
+      document.getElementById('eegFill').style.width = (Math.min(eng,1)*100) + '%';
+    }
+    document.getElementById('actionCount').textContent = d.action_count;
+
+    // Elements
+    const allEls = currentScreen === 'browse' ? '.card' : '.ctrl-btn';
+    document.querySelectorAll(allEls).forEach(el => {
+      const s = d.elements[el.id];
+      el.classList.remove('pinned', 'locked', 'selected');
+      if (!s) return;
+      if (s.pinned) {
+        el.classList.add(s.confidence >= 0.55 ? 'locked' : 'pinned');
+        const ring = el.querySelector('.ring-fg');
+        const pct = el.querySelector('.ring-pct');
+        if (ring) {
+          ring.setAttribute('stroke-dashoffset', CIRC * (1 - Math.min(1, s.confidence / 0.75)));
+          pct.textContent = Math.round(s.confidence * 100) + '%';
+        }
+      } else {
+        const ring = el.querySelector('.ring-fg');
+        const pct = el.querySelector('.ring-pct');
+        if (ring) { ring.setAttribute('stroke-dashoffset', CIRC); pct.textContent = ''; }
+      }
+    });
+
+    // Narration
+    const narr = document.getElementById('narration');
+    const top = Object.entries(d.elements||{}).sort((a,b) => b[1].confidence - a[1].confidence)[0];
+    if (d.selected) {
+      narr.textContent = 'Selected! ' + (d.engagement != null ? `Engagement: ${(d.engagement*100).toFixed(0)}%` : '');
+      narr.style.color = '#00ff88';
+    } else if (top && top[1].pinned) {
+      const el = document.getElementById(top[0]);
+      const name = el ? (el.dataset.title || el.dataset.action || top[0]) : top[0];
+      narr.textContent = `Looking at "${name}" — ${Math.round(top[1].confidence*100)}% confidence`;
+      narr.style.color = '#8888aa';
+    } else {
+      narr.textContent = currentScreen === 'browse' ? 'Look at a title to highlight it.' : 'Look at a control.';
+      narr.style.color = '#6a6a8a';
+    }
+
+    // Selection
+    if (d.selected) {
+      document.getElementById('flash').classList.add('active');
+      setTimeout(() => document.getElementById('flash').classList.remove('active'), 400);
+
+      if (currentScreen === 'browse') {
+        const card = document.getElementById(d.selected);
+        if (card) { card.classList.add('selected'); setTimeout(() => card.classList.remove('selected'), 2000); }
+        const movie = MOVIES.find(m => m.id === d.selected);
+        if (movie) setTimeout(() => showPlayer(movie), 800);
+      } else {
+        if (d.selected === 'btnPlay') togglePlay();
+        else if (d.selected === 'btnBack') backToBrowse();
+      }
+    }
+
+    if (currentScreen === 'player' && eng != null) {
+      document.getElementById('playerEng').textContent = `Focus: ${(eng*100).toFixed(0)}%`;
+    }
+  };
+}
+
+// ── Diagnostic mode ──
+let diagMode = false;
+let trainRound = 0;
+let trainPoints = 0;
+let cursorX = 0, cursorY = 0;
+let lastGazeX = 0, lastGazeY = 0;
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'd' || e.key === 'D') {
+    diagMode = !diagMode;
+    document.getElementById('gazeDot').classList.toggle('visible', diagMode);
+    document.getElementById('diagPanel').classList.toggle('visible', diagMode);
+  }
+  if (e.key === '1' || e.key === '2' || e.key === '3') {
+    trainRound = parseInt(e.key);
+    trainPoints = 0;
+    document.getElementById('diagRound').textContent = `Round ${trainRound} — click cards!`;
+    diagMode = true;
+    document.getElementById('gazeDot').classList.add('visible');
+    document.getElementById('diagPanel').classList.add('visible');
+  }
+});
+
+document.addEventListener('mousemove', (e) => {
+  cursorX = e.clientX;
+  cursorY = e.clientY;
+  if (diagMode) {
+    const screenX = e.screenX;
+    const screenY = e.screenY;
+    document.getElementById('diagCursor').textContent = `${Math.round(screenX)}, ${Math.round(screenY)}`;
+    const dx = screenX - lastGazeX;
+    const dy = screenY - lastGazeY;
+    const err = Math.round(Math.sqrt(dx*dx + dy*dy));
+    document.getElementById('diagError').textContent = `${err}px`;
+  }
+});
+
+// Click anywhere = training point (cursor is ground truth)
+document.addEventListener('click', (e) => {
+  if (!diagMode || !ws || ws.readyState !== WebSocket.OPEN) return;
+  // Don't train on calibration dots or buttons
+  if (e.target.closest('.cal-dot') || e.target.closest('#calDone')) return;
+
+  const screenX = e.screenX;
+  const screenY = e.screenY;
+  ws.send(JSON.stringify({ type: 'cursor_train', screen_x: screenX, screen_y: screenY }));
+  trainPoints++;
+  document.getElementById('diagPoints').textContent = trainPoints + ' (this round)';
+
+  // Visual feedback — small green dot where clicked
+  const dot = document.createElement('div');
+  dot.style.cssText = `position:fixed;width:8px;height:8px;border-radius:50%;background:#00ff88;
+    pointer-events:none;z-index:9999;left:${e.clientX-4}px;top:${e.clientY-4}px;transition:opacity 0.5s;`;
+  document.body.appendChild(dot);
+  setTimeout(() => { dot.style.opacity = '0'; }, 300);
+  setTimeout(() => dot.remove(), 800);
+});
+
+buildCalDots();
+connect();
+</script>
+</body>
+</html>

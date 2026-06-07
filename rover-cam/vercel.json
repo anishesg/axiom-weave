@@ -1,0 +1,7 @@
+{
+  "rewrites": [
+    { "source": "/api/frame", "destination": "/api/frame" },
+    { "source": "/api/decision", "destination": "/api/decision" }
+  ],
+  "regions": ["sfo1"]
+}

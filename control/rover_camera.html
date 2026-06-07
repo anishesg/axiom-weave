@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AXIOM Camera</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#000;color:#fff;font-family:system-ui;height:100vh;overflow:hidden;
+  display:flex;flex-direction:column;align-items:center;justify-content:center}
+video{width:100vw;height:100vh;object-fit:cover}
+canvas{display:none}
+#overlay{position:fixed;top:0;left:0;right:0;padding:12px 16px;
+  background:linear-gradient(to bottom,rgba(0,0,0,.7),transparent);
+  display:flex;justify-content:space-between;align-items:center;z-index:10}
+#status{font-size:13px;display:flex;align-items:center;gap:6px}
+#dot{width:8px;height:8px;border-radius:50%;background:#333}
+#dot.on{background:#4acf6a;box-shadow:0 0 6px #4acf6a88}
+#fps{font-size:11px;color:#666}
+#decision{position:fixed;bottom:0;left:0;right:0;padding:16px;
+  background:linear-gradient(to top,rgba(0,0,0,.8),transparent);
+  text-align:center;z-index:10}
+#action{font-size:28px;font-weight:bold;margin-bottom:4px}
+#reason{font-size:12px;color:#888}
+#arrow{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);
+  font-size:80px;opacity:.3;pointer-events:none;z-index:5;
+  text-shadow:0 0 30px rgba(0,0,0,.8)}
+</style>
+</head>
+<body>
+
+<video id="vid" autoplay playsinline muted></video>
+<canvas id="can"></canvas>
+
+<div id="overlay">
+  <div id="status"><div id="dot"></div><span id="stxt">connecting...</span></div>
+  <div id="fps">0 fps</div>
+</div>
+
+<div id="arrow"></div>
+
+<div id="decision">
+  <div id="action">CONNECTING</div>
+  <div id="reason">point camera forward on rover</div>
+</div>
+
+<script>
+// WebSocket URL — when served through tunnel, connect WS to same origin
+const params = new URLSearchParams(location.search);
+const isSecure = location.protocol === 'https:';
+const SERVER = params.get('ws') || (
+  location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+    ? 'ws://localhost:8768'
+    : `${isSecure ? 'wss' : 'ws'}://${location.host}`
+);
+
+const CAPTURE_INTERVAL = 1200; // ms between frames
+const JPEG_QUALITY = 0.6;
+const MAX_DIM = 512;
+
+let ws = null, vid, can, ctx, capturing = false, frameCount = 0, lastFps = Date.now();
+
+async function startCamera() {
+  vid = document.getElementById('vid');
+  can = document.getElementById('can');
+  ctx = can.getContext('2d');
+
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+    audio: false
+  });
+  vid.srcObject = stream;
+  await vid.play();
+  can.width = Math.min(vid.videoWidth, MAX_DIM);
+  can.height = Math.round(can.width * vid.videoHeight / vid.videoWidth);
+  console.log(`Camera: ${vid.videoWidth}x${vid.videoHeight} → capture ${can.width}x${can.height}`);
+}
+
+function captureFrame() {
+  if (!vid || vid.readyState < 2) return null;
+  ctx.drawImage(vid, 0, 0, can.width, can.height);
+  return can.toDataURL('image/jpeg', JPEG_QUALITY);
+}
+
+function connect() {
+  ws = new WebSocket(SERVER);
+  ws.onopen = () => {
+    document.getElementById('dot').classList.add('on');
+    document.getElementById('stxt').textContent = 'connected';
+    capturing = true;
+    sendLoop();
+  };
+  ws.onmessage = e => {
+    try {
+      const m = JSON.parse(e.data);
+      if (m.decision) {
+        const a = m.decision.action || 'STOP';
+        document.getElementById('action').textContent = a;
+        document.getElementById('reason').textContent = m.decision.reason || '';
+        const arrow = document.getElementById('arrow');
+        const colors = { FORWARD: '#4acf6a', LEFT: '#4a8acf', RIGHT: '#cf8a4a', STOP: '#cf4a4a' };
+        const arrows = { FORWARD: '↑', LEFT: '←', RIGHT: '→', STOP: '■' };
+        arrow.textContent = arrows[a] || '■';
+        arrow.style.color = colors[a] || '#cf4a4a';
+        arrow.style.opacity = (m.decision.confidence || 0.3) * 0.6;
+        document.getElementById('action').style.color = colors[a] || '#fff';
+      }
+    } catch {}
+  };
+  ws.onclose = () => {
+    capturing = false;
+    document.getElementById('dot').classList.remove('on');
+    document.getElementById('stxt').textContent = 'disconnected';
+    setTimeout(connect, 2000);
+  };
+  ws.onerror = () => ws.close();
+}
+
+async function sendLoop() {
+  while (capturing && ws && ws.readyState === 1) {
+    const dataUrl = captureFrame();
+    if (dataUrl) {
+      ws.send(JSON.stringify({ type: 'frame', data: dataUrl }));
+      frameCount++;
+      const now = Date.now();
+      if (now - lastFps > 3000) {
+        document.getElementById('fps').textContent =
+          (frameCount / ((now - lastFps) / 1000)).toFixed(1) + ' fps';
+        frameCount = 0; lastFps = now;
+      }
+    }
+    await new Promise(r => setTimeout(r, CAPTURE_INTERVAL));
+  }
+}
+
+startCamera().then(connect).catch(e => {
+  document.getElementById('action').textContent = 'CAMERA ERROR';
+  document.getElementById('reason').textContent = e.message;
+});
+</script>
+</body>
+</html>

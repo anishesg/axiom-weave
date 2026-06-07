@@ -1,0 +1,21 @@
+AXIOM - Neural Interface for Autonomous Systems
+
+We built a system where your brain signals and eye movements control a physical rover robot, with a multi-agent pipeline that improves itself in real time.
+
+The core idea is simple: a Muse S EEG headband reads your brain's electrical activity at 256Hz across 4 channels. We extract engagement (beta over alpha+theta ratio), approach motivation (frontal alpha asymmetry between AF7 and AF8), focus, and error signals. These feed into what we call the Braid, a multi-agent fusion system where seven independent "Strand" agents each specialize in one brain dimension. Each Strand has its own learned projection, episodic memory, and confidence estimate. The Braid fuses them using competitive attention gating, so the most accurate Strands for a given user naturally dominate. This adapts within minutes, not hours.
+
+For control, your eye gaze steers the rover (look left, it turns left) using MediaPipe iris tracking with a 9-point calibration. Your EEG engagement level controls the throttle. The Muse S also has a 6-axis IMU at 52Hz and PPG at 64Hz. Head stillness from the gyroscope is one of the strongest commitment signals we found. When your head stabilizes and your gaze locks on a direction, the system knows you mean it. Heart rate variability from the PPG acts as a global gain modulator, making the system more responsive when you are actively engaged and more conservative when you are passive.
+
+The rover hardware is an Arduino with four DC motors, an ultrasonic sensor on a servo for obstacle detection, and BLE communication through an HM-10 module. A Python daemon manages the BLE connection and exposes a WebSocket API that the brain software connects to.
+
+On the RL side, every action the rover takes generates a reward signal from your brain's error-related potentials. This feeds back into both the Strand agents (per-dimension learning via REINFORCE) and a NeuralUCB contextual bandit for action selection. The system genuinely gets better at reading your intent the longer you use it.
+
+We also built a mode where Claude Sonnet acts as the rover's visual brain. An iPhone camera mounted on the rover streams frames through a Vercel serverless relay. Claude sees each frame, reasons about obstacles and the current mission, and outputs structured navigation commands. You can set missions like "find the blue bag" from a dashboard and Claude works toward it frame by frame, maintaining context of its recent actions.
+
+Everything is traced through Weights and Biases Weave. Every Strand inference, every Braid fusion, every Claude decision is logged with latency and confidence metrics.
+
+Weave Dashboard: https://wandb.ai/axiom-rover-claude
+
+Tech: Muse S (BrainFlow), MediaPipe, Claude Sonnet (AWS Bedrock), Vercel, WebSockets, BLE (bleak), Arduino, Weights and Biases Weave, NeuralUCB, EEGNet, TDE-HMM
+
+Built by Anish Kataria and Dhruva Uppaluri at WeaveHacks 4.
